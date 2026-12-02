@@ -1,0 +1,10 @@
+# 本工程默认只用 Python 标准库，以下依赖都是可选的。
+#
+# pyserial 不是必需的：
+#   - Windows 上没有 pyserial 时，lab7_host.py 自动使用内置 Win32Serial（ctypes）；
+#   - Linux / macOS 上打开真实串口才需要 pyserial。
+#
+# 需要时手动安装：
+#   python -m pip install pyserial
+#
+# pyserial>=3.5

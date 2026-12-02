@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070d18">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>ENV / STATION · Lab7 环境监测</title>
+<style>
+  :root {
+    --bg: #070d18;
+    --line: rgba(122, 160, 210, .13);
+    --line-soft: rgba(122, 160, 210, .07);
+    --fg: #e9f1fb;
+    --muted: #8190a8;
+    --dim: #55647c;
+    --temp: #4fe0c8;
+    --humi: #6ea8ff;
+    --warn: #ffcf70;
+    --bad: #ff7b7b;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(900px 430px at 50% -8%, rgba(79, 224, 200, .10), transparent 62%),
+      radial-gradient(780px 420px at 100% 0%, rgba(110, 168, 255, .08), transparent 60%);
+    background-repeat: no-repeat;
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* 细网格背景 */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(rgba(110, 168, 255, .045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(110, 168, 255, .045) 1px, transparent 1px);
+    background-size: 34px 34px;
+    -webkit-mask-image: radial-gradient(125% 85% at 50% 0%, #000 0%, transparent 78%);
+    mask-image: radial-gradient(125% 85% at 50% 0%, #000 0%, transparent 78%);
+  }
+
+  #app {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    max-width: 480px;
+    margin: 0 auto;
+    padding:
+      calc(20px + env(safe-area-inset-top))
+      calc(20px + env(safe-area-inset-right))
+      calc(28px + env(safe-area-inset-bottom))
+      calc(20px + env(safe-area-inset-left));
+  }
+
+  /* ---------- 顶部 ---------- */
+  .topbar {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .18em;
+    color: var(--dim);
+  }
+  .topbar .brand { color: var(--muted); }
+  .topbar .brand b { color: var(--fg); font-weight: 600; letter-spacing: .18em; }
+  .topbar .slash { color: var(--dim); margin: 0 .25em; }
+  .topbar .chip { color: var(--muted); white-space: nowrap; }
+
+  .hero { padding-top: 42px; }
+
+  .eyebrow {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .30em;
+    color: rgba(79, 224, 200, .68);
+  }
+
+  h1 {
+    margin: 14px 0 0;
+    font-size: 34px;
+    line-height: 1.16;
+    font-weight: 700;
+    letter-spacing: .01em;
+  }
+
+  .sub {
+    margin: 12px 0 0;
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+
+  .conn {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin: 22px 0 0;
+    font-size: 13px;
+    color: var(--muted);
+    min-height: 18px;
+  }
+
+  .dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--dim);
+    box-shadow: 0 0 0 3px rgba(122, 160, 210, .08);
+  }
+  .dot.live { background: var(--temp); box-shadow: 0 0 12px rgba(79, 224, 200, .85), 0 0 0 3px rgba(79, 224, 200, .12); animation: pulse 2.4s ease-in-out infinite; }
+  .dot.warn { background: var(--warn); box-shadow: 0 0 10px rgba(255, 207, 112, .6), 0 0 0 3px rgba(255, 207, 112, .10); }
+  .dot.bad { background: var(--bad); box-shadow: 0 0 10px rgba(255, 123, 123, .55), 0 0 0 3px rgba(255, 123, 123, .10); }
+  .dot.idle { background: var(--dim); }
+
+  @keyframes pulse {
+    0%, 100% { opacity: .55; }
+    50% { opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dot.live { animation: none; }
+  }
+
+  .banner {
+    margin: 14px 0 0;
+    padding: 9px 12px;
+    border: 1px solid rgba(255, 123, 123, .35);
+    border-radius: 8px;
+    background: rgba(255, 123, 123, .07);
+    color: #ffb0b0;
+    font-size: 12.5px;
+  }
+  .banner[hidden] { display: none; }
+
+  .rule {
+    height: 1px;
+    margin: 26px 0 0;
+    background: var(--line);
+  }
+
+  /* ---------- 数值卡 ---------- */
+  .metric { padding: 24px 0 22px; border-bottom: 1px solid var(--line); }
+  .metric:last-of-type { border-bottom: 0; }
+
+  .card-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .card-head .label { font-size: 14px; color: var(--fg); }
+  .tag {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .22em;
+    color: var(--dim);
+    white-space: nowrap;
+  }
+
+  .value-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 10px;
+  }
+
+  .value-line { display: flex; align-items: baseline; min-width: 0; }
+
+  .value {
+    font-size: clamp(58px, 16.5vw, 76px);
+    line-height: .92;
+    font-weight: 250;
+    letter-spacing: -.035em;
+    font-variant-numeric: tabular-nums;
+    color: var(--temp);
+    transition: opacity .25s ease, filter .25s ease, color .25s ease;
+  }
+
+  .unit {
+    margin-left: 6px;
+    font-size: 20px;
+    font-weight: 400;
+    color: var(--muted);
+    letter-spacing: 0;
+  }
+
+  .spark {
+    flex: none;
+    width: 60px;
+    height: 30px;
+    margin-bottom: 12px;
+    opacity: .9;
+  }
+
+  .minmax {
+    margin-top: 12px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: .10em;
+    color: var(--dim);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 湿度卡 */
+  #humi-card .value { color: var(--humi); }
+
+  /* ---------- 趋势 ---------- */
+  .trend { padding: 24px 0 22px; border-bottom: 1px solid var(--line); }
+
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .section-head h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: .02em;
+  }
+
+  .legend {
+    display: flex;
+    gap: 18px;
+    margin-top: 12px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .legend .key { display: inline-flex; align-items: center; gap: 7px; }
+  .legend .key::before {
+    content: "";
+    width: 14px;
+    height: 2px;
+    border-radius: 2px;
+    background: currentColor;
+  }
+  .legend .key.temp { color: var(--temp); }
+  .legend .key.humi { color: var(--humi); }
+
+  .canvas-wrap {
+    position: relative;
+    height: 190px;
+    margin-top: 16px;
+  }
+  #trend-canvas { display: block; }
+
+  .empty {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    font-size: 12.5px;
+    letter-spacing: .04em;
+    color: var(--dim);
+    pointer-events: none;
+  }
+  .empty[hidden] { display: none; }
+
+  /* ---------- 四宫格 ---------- */
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 22px 14px;
+    padding: 24px 0 6px;
+  }
+  .grid dt {
+    margin: 0;
+    font-size: 11.5px;
+    color: var(--muted);
+    letter-spacing: .02em;
+  }
+  .grid dd {
+    margin: 7px 0 0;
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .01em;
+  }
+  .grid dd.bad { color: var(--bad); }
+
+  /* ---------- 校时 ---------- */
+  .sync { margin-top: 26px; }
+
+  #sync-btn {
+    display: block;
+    width: 100%;
+    padding: 15px 16px;
+    border: 1px solid rgba(79, 224, 200, .42);
+    border-radius: 10px;
+    background: linear-gradient(180deg, rgba(79, 224, 200, .13), rgba(79, 224, 200, .045));
+    color: #b9efe6;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: .04em;
+    cursor: pointer;
+    transition: background .2s ease, border-color .2s ease, transform .12s ease, opacity .2s ease;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  #sync-btn:hover:not(:disabled) {
+    background: linear-gradient(180deg, rgba(79, 224, 200, .20), rgba(79, 224, 200, .07));
+    border-color: rgba(79, 224, 200, .62);
+  }
+  #sync-btn:active:not(:disabled) { transform: scale(.988); }
+  #sync-btn:disabled {
+    cursor: default;
+    opacity: .62;
+    border-color: rgba(122, 160, 210, .22);
+    color: var(--muted);
+    background: rgba(122, 160, 210, .06);
+  }
+  #sync-btn:focus-visible { outline: 2px solid rgba(79, 224, 200, .55); outline-offset: 3px; }
+
+  .sync-note {
+    min-height: 20px;
+    margin: 12px 2px 0;
+    text-align: center;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--muted);
+    transition: color .2s ease;
+  }
+  .sync-note.ok { color: var(--temp); }
+  .sync-note.bad { color: #ff9c9c; }
+  .sync-note.waiting { color: var(--muted); }
+
+  /* ---------- 页脚 ---------- */
+  footer {
+    margin-top: 34px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line-soft);
+    text-align: center;
+  }
+  .foot-line {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: .24em;
+    color: var(--dim);
+  }
+  .foot-meta {
+    margin: 9px 0 0;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: .12em;
+    color: rgba(85, 100, 124, .8);
+  }
+
+  /* ---------- 离线 / 过期降级 ---------- */
+  #app.offline .value { opacity: .38; filter: saturate(.45); }
+  #app.offline .spark { opacity: .35; }
+  #app.offline .grid dd { opacity: .5; }
+  .value.dim { opacity: .42; filter: saturate(.5); }
+  .value { will-change: opacity; }
+
+  @media (min-width: 560px) {
+    #app { padding-top: calc(34px + env(safe-area-inset-top)); }
+    h1 { font-size: 38px; }
+    .value { font-size: 76px; }
+    .canvas-wrap { height: 210px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <span class="brand"><b>ENV</b><span class="slash">/</span>STATION</span>
+    <span class="chip">STM32 · DHT11</span>
+  </header>
+
+  <section class="hero">
+    <p class="eyebrow">LOCAL ENVIRONMENT TELEMETRY</p>
+    <h1>感知此刻的环境</h1>
+    <p class="sub">温度与湿度，来自开发板的实时测量。</p>
+    <p class="conn">
+      <span id="status-dot" class="dot idle" aria-hidden="true"></span>
+      <span id="status-text">正在连接上位机…</span>
+    </p>
+    <p id="banner" class="banner" role="alert" hidden>无法连接上位机，正在重试…</p>
+  </section>
+
+  <div class="rule"></div>
+
+  <section class="metric" id="temp-card" aria-labelledby="temp-label">
+    <div class="card-head">
+      <span class="label" id="temp-label">环境温度</span>
+      <span class="tag">TEMPERATURE</span>
+    </div>
+    <div class="value-row">
+      <div class="value-line">
+        <span id="temp-value" class="value">--.-</span><span class="unit">°C</span>
+      </div>
+      <canvas id="temp-spark" class="spark" width="60" height="30" aria-hidden="true"></canvas>
+    </div>
+    <div id="temp-minmax" class="minmax">MIN --.- / MAX --.-</div>
+  </section>
+
+  <section class="metric" id="humi-card" aria-labelledby="humi-label">
+    <div class="card-head">
+      <span class="label" id="humi-label">相对湿度</span>
+      <span class="tag">HUMIDITY</span>
+    </div>
+    <div class="value-row">
+      <div class="value-line">
+        <span id="humi-value" class="value">--.-</span><span class="unit">%RH</span>
+      </div>
+      <canvas id="humi-spark" class="spark" width="60" height="30" aria-hidden="true"></canvas>
+    </div>
+    <div id="humi-minmax" class="minmax">MIN --.- / MAX --.-</div>
+  </section>
+
+  <div class="rule"></div>
+
+  <section class="trend">
+    <div class="section-head">
+      <h2>环境趋势</h2>
+      <span id="samples-count" class="tag">0 SAMPLES</span>
+    </div>
+    <div class="legend">
+      <span class="key temp">温度 °C</span>
+      <span class="key humi">湿度 %RH</span>
+    </div>
+    <div class="canvas-wrap">
+      <canvas id="trend-canvas" width="360" height="190"></canvas>
+      <p id="trend-empty" class="empty">等待第一组有效数据</p>
+    </div>
+  </section>
+
+  <div class="rule"></div>
+
+  <section class="grid" aria-label="运行状态">
+    <div>
+      <dt>电脑收到数据的时间</dt>
+      <dd id="stat-received">--:--:--</dd>
+    </div>
+    <div>
+      <dt>采集序号</dt>
+      <dd id="stat-seq">--</dd>
+    </div>
+    <div>
+      <dt>传感器状态</dt>
+      <dd id="stat-sensor">等待数据</dd>
+    </div>
+    <div>
+      <dt>数据时效</dt>
+      <dd id="stat-age">--</dd>
+    </div>
+  </section>
+
+  <section class="sync">
+    <button id="sync-btn" type="button">使用上位机时间校准开发板</button>
+    <p id="sync-note" class="sync-note" role="status" aria-live="polite"></p>
+  </section>
+
+  <footer>
+    <p class="foot-line">SERIAL TO WEB · LOCAL NETWORK · 115200 BPS</p>
+    <p class="foot-meta" id="foot-meta">—</p>
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var TEMP_COLOR = '#4fe0c8';
+  var HUMI_COLOR = '#6ea8ff';
+  var SYNC_DEFAULT = '使用上位机时间校准开发板';
+  var CANVAS_MONO = '10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  var FINAL_STATES = ['ok', 'invalid', 'timeout', 'no_link', 'error'];
+
+  function $(id) { return document.getElementById(id); }
+
+  var ui = {
+    app: $('app'),
+    dot: $('status-dot'),
+    status: $('status-text'),
+    banner: $('banner'),
+    temp: $('temp-value'),
+    tempSpark: $('temp-spark'),
+    tempMinMax: $('temp-minmax'),
+    humi: $('humi-value'),
+    humiSpark: $('humi-spark'),
+    humiMinMax: $('humi-minmax'),
+    trend: $('trend-canvas'),
+    trendEmpty: $('trend-empty'),
+    samples: $('samples-count'),
+    received: $('stat-received'),
+    seq: $('stat-seq'),
+    sensor: $('stat-sensor'),
+    age: $('stat-age'),
+    btn: $('sync-btn'),
+    note: $('sync-note'),
+    meta: $('foot-meta')
+  };
+
+  var model = {
+    data: null,
+    pendingId: null,
+    pendingSince: 0,
+    offline: false
+  };
+
+  /* ---------------- 工具 ---------------- */
+  function fixed1(value) {
+    return (typeof value === 'number' && isFinite(value)) ? value.toFixed(1) : '--.-';
+  }
+
+  function pad2(value) { return value < 10 ? '0' + value : '' + value; }
+
+  function clockOf(ts) {
+    if (typeof ts !== 'number' || !isFinite(ts)) return '--:--:--';
+    /* 统一按北京时间（UTC+8）显示，不跟随手机/电脑的本地时区 */
+    var d = new Date((ts + 8 * 3600) * 1000);
+    return pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes()) + ':' + pad2(d.getUTCSeconds());
+  }
+
+  function timePart(text) {
+    if (typeof text === 'string' && text.length >= 19) return text.slice(11, 19);
+    return '--:--:--';
+  }
+
+  /* ---------------- 迷你曲线 ---------------- */
+  function drawSpark(canvas, values, color) {
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = 60, h = 30;
+    if (canvas.width !== Math.round(w * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    var ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!values || values.length < 2) return;
+
+    var min = Math.min.apply(null, values);
+    var max = Math.max.apply(null, values);
+    if (max - min < 0.2) {
+      var mid = (min + max) / 2;
+      min = mid - 0.1;
+      max = mid + 0.1;
+    }
+    var xOf = function (i) { return 2 + (i / (values.length - 1)) * (w - 4); };
+    var yOf = function (v) { return (h - 3) - ((v - min) / (max - min)) * (h - 6); };
+
+    ctx.beginPath();
+    for (var i = 0; i < values.length; i += 1) {
+      if (i === 0) ctx.moveTo(xOf(i), yOf(values[i]));
+      else ctx.lineTo(xOf(i), yOf(values[i]));
+    }
+    ctx.lineWidth = 1.4;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 5;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+
+  /* ---------------- 趋势图 ---------------- */
+  function drawTrend(history) {
+    var canvas = ui.trend;
+    var wrap = canvas.parentElement;
+    var cssW = Math.max(220, Math.floor(wrap.clientWidth));
+    var cssH = Math.floor(wrap.clientHeight) || 190;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    canvas.style.width = cssW + 'px';
+    canvas.style.height = cssH + 'px';
+
+    var ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    var padL = 2, padR = 2, padT = 14, padB = 24;
+    var plotW = cssW - padL - padR;
+    var plotH = cssH - padT - padB;
+
+    /* 3 条水平网格 */
+    ctx.save();
+    ctx.strokeStyle = 'rgba(122, 160, 210, .16)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 5]);
+    for (var g = 1; g <= 3; g += 1) {
+      var gy = padT + (plotH * g) / 4;
+      ctx.beginPath();
+      ctx.moveTo(padL, gy);
+      ctx.lineTo(padL + plotW, gy);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    var points = (Array.isArray(history) ? history : []).filter(function (p) {
+      return p && typeof p.temp === 'number' && typeof p.humi === 'number';
+    });
+
+    ui.trendEmpty.hidden = points.length > 0;
+    if (points.length === 0) return;
+
+    var xOf = function (i) {
+      if (points.length === 1) return padL + plotW / 2;
+      return padL + (i / (points.length - 1)) * plotW;
+    };
+
+    function series(values, color) {
+      var min = Math.min.apply(null, values);
+      var max = Math.max.apply(null, values);
+      if (max - min < 0.4) {
+        var mid = (min + max) / 2;
+        min = mid - 0.2;
+        max = mid + 0.2;
+      }
+      var yOf = function (v) {
+        return padT + plotH - ((v - min) / (max - min)) * plotH;
+      };
+
+      ctx.beginPath();
+      for (var i = 0; i < values.length; i += 1) {
+        if (i === 0) ctx.moveTo(xOf(i), yOf(values[i]));
+        else ctx.lineTo(xOf(i), yOf(values[i]));
+      }
+      ctx.lineWidth = 2;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 9;
+      ctx.globalAlpha = 0.96;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.shadowBlur = 0;
+    }
+
+    series(points.map(function (p) { return p.temp; }), TEMP_COLOR);
+    series(points.map(function (p) { return p.humi; }), HUMI_COLOR);
+
+    /* x 轴首末时间 */
+    ctx.font = CANVAS_MONO;
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = 'rgba(129, 144, 168, .92)';
+    ctx.textAlign = 'left';
+    ctx.fillText(clockOf(points[0].ts), padL, cssH - 6);
+    ctx.textAlign = 'right';
+    ctx.fillText(clockOf(points[points.length - 1].ts), cssW - padR, cssH - 6);
+    if (cssW > 340 && points.length > 2) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(85, 100, 124, .9)';
+      ctx.fillText('各曲线独立量程', cssW / 2, cssH - 6);
+    }
+  }
+
+  /* ---------------- 状态渲染 ---------------- */
+  function setOffline(offline) {
+    model.offline = offline;
+    ui.banner.hidden = !offline;
+    ui.app.classList.toggle('offline', offline);
+    if (offline) {
+      ui.dot.className = 'dot bad';
+      ui.status.textContent = '无法连接上位机';
+    }
+  }
+
+  function render(data) {
+    model.data = data;
+
+    var sample = data.sample || {};
+    var valid = sample.valid === true;
+    var connected = data.connected === true;
+    var stale = data.stale === true;
+    var age = (typeof data.age_s === 'number') ? Math.round(data.age_s) : null;
+
+    /* 状态点：严格按 PROTOCOL.md 第 6 节优先级 */
+    var dotClass = 'idle';
+    var statusText = '等待数据';
+    if (!connected) {
+      dotClass = 'bad';
+      statusText = '已断开';
+    } else if (!valid) {
+      dotClass = 'idle';
+      statusText = '等待数据';
+    } else if (stale) {
+      dotClass = 'warn';
+      statusText = (age !== null) ? ('数据过期 · ' + age + ' 秒前') : '数据过期';
+    } else if (sample.status !== 'OK') {
+      dotClass = 'warn';
+      statusText = '采集异常（' + (sample.status || '未知') + '）';
+    } else {
+      dotClass = 'live';
+      statusText = '实时连接 · 每秒刷新';
+    }
+    ui.dot.className = 'dot ' + dotClass;
+    ui.status.textContent = statusText;
+
+    /* 数值 */
+    ui.temp.textContent = valid ? fixed1(sample.temp) : '--.-';
+    ui.humi.textContent = valid ? fixed1(sample.humi) : '--.-';
+    var dim = !valid || !connected || stale;
+    ui.temp.classList.toggle('dim', dim);
+    ui.humi.classList.toggle('dim', dim);
+
+    var history = Array.isArray(data.history) ? data.history : [];
+    var temps = [];
+    var humis = [];
+    for (var i = 0; i < history.length; i += 1) {
+      var point = history[i];
+      if (point && typeof point.temp === 'number' && isFinite(point.temp)) temps.push(point.temp);
+      if (point && typeof point.humi === 'number' && isFinite(point.humi)) humis.push(point.humi);
+    }
+
+    if (temps.length > 0) {
+      ui.tempMinMax.textContent =
+        'MIN ' + Math.min.apply(null, temps).toFixed(1) +
+        ' / MAX ' + Math.max.apply(null, temps).toFixed(1);
+    } else {
+      ui.tempMinMax.textContent = 'MIN --.- / MAX --.-';
+    }
+    if (humis.length > 0) {
+      ui.humiMinMax.textContent =
+        'MIN ' + Math.min.apply(null, humis).toFixed(1) +
+        ' / MAX ' + Math.max.apply(null, humis).toFixed(1);
+    } else {
+      ui.humiMinMax.textContent = 'MIN --.- / MAX --.-';
+    }
+
+    drawSpark(ui.tempSpark, temps.slice(-40), TEMP_COLOR);
+    drawSpark(ui.humiSpark, humis.slice(-40), HUMI_COLOR);
+
+    /* 趋势 */
+    ui.samples.textContent = history.length + ' SAMPLES';
+    drawTrend(history);
+
+    /* 四宫格 */
+    ui.received.textContent = (valid && sample.received_at) ? timePart(sample.received_at) : '--:--:--';
+    ui.seq.textContent = valid ? String(sample.seq) : '--';
+
+    if (!valid) {
+      ui.sensor.textContent = '等待数据';
+      ui.sensor.classList.remove('bad');
+    } else if (sample.status === 'OK') {
+      ui.sensor.textContent = '采集正常';
+      ui.sensor.classList.remove('bad');
+    } else {
+      ui.sensor.textContent = '采集异常（' + (sample.status || '未知') + '）';
+      ui.sensor.classList.add('bad');
+    }
+
+    if (valid && age !== null) {
+      ui.age.textContent = age + ' 秒前';
+    } else {
+      ui.age.textContent = '--';
+    }
+    ui.age.classList.toggle('bad', valid && stale);
+
+    /* 页脚 */
+    var portText = data.simulated ? 'SIM' : (data.port || '—');
+    ui.meta.textContent = portText + ' · ' +
+      (data.simulated ? '模拟模式' : '真实串口') + ' · ' +
+      (data.baud || 115200) + ' BPS';
+
+    renderSync(data.sync || {});
+  }
+
+  function renderSync(sync) {
+    /* 我们发起的请求只有到达终态才解除等待 */
+    if (model.pendingId !== null) {
+      if (sync.id >= model.pendingId && FINAL_STATES.indexOf(sync.state) !== -1) {
+        model.pendingId = null;
+      } else if (Date.now() - model.pendingSince > 12000) {
+        model.pendingId = null;
+      }
+    }
+
+    var busy = (sync.state === 'queued' || sync.state === 'running');
+    var waitingNew = model.pendingId !== null && sync.id < model.pendingId;
+    var waiting = waitingNew || busy ||
+      (model.pendingId !== null && FINAL_STATES.indexOf(sync.state) === -1);
+
+    var text = '';
+    var cls = '';
+    if (waiting) {
+      text = '正在校准…请稍候';
+      cls = 'waiting';
+    } else if (sync.state === 'ok') {
+      text = '开发板已确认校时成功：' + (sync.device_time || '—');
+      cls = 'ok';
+    } else if (sync.state === 'invalid') {
+      text = '校时被拒绝：字段非法，开发板时钟未修改';
+      cls = 'bad';
+    } else if (sync.state === 'timeout') {
+      text = '校时超时：开发板未在 3 秒内确认，请重试';
+      cls = 'bad';
+    } else if (sync.state === 'no_link') {
+      text = '串口未连接，未发送校时';
+      cls = 'bad';
+    } else if (sync.state === 'error') {
+      text = '校时失败：' + (sync.message || '未知错误');
+      cls = 'bad';
+    } else if (sync.id > 0) {
+      text = sync.message || '';
+      cls = '';
+    }
+
+    ui.note.textContent = text;
+    ui.note.className = 'sync-note' + (cls ? ' ' + cls : '');
+    ui.btn.disabled = waiting;
+    ui.btn.textContent = waiting ? '正在校准…' : SYNC_DEFAULT;
+  }
+
+  /* ---------------- 数据轮询 ---------------- */
+  async function poll() {
+    try {
+      var res = await fetch('/api/data', { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      var data = await res.json();
+      if (!data || data.ok !== true) throw new Error('bad payload');
+      setOffline(false);
+      render(data);
+    } catch (err) {
+      /* 不伪造数据：保留旧值，只置灰并提示 */
+      setOffline(true);
+    }
+  }
+
+  async function loop() {
+    await poll();
+    window.setTimeout(loop, 1000);
+  }
+
+  /* ---------------- 校时 ---------------- */
+  ui.btn.addEventListener('click', async function () {
+    if (ui.btn.disabled || model.pendingId !== null) return;
+
+    ui.btn.disabled = true;
+    ui.btn.textContent = '正在校准…';
+    ui.note.textContent = '正在提交校时请求…';
+    ui.note.className = 'sync-note waiting';
+
+    try {
+      var res = await fetch('/api/sync', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+      var body = {};
+      try { body = await res.json(); } catch (e) { body = {}; }
+
+      if (res.status === 202 && body && body.ok) {
+        model.pendingId = Number(body.request_id);
+        model.pendingSince = Date.now();
+        ui.note.textContent = '已提交，等待开发板确认…';
+        ui.note.className = 'sync-note waiting';
+        ui.btn.textContent = '正在校准…';
+      } else if (res.status === 409) {
+        ui.note.textContent = '上一次校时尚未完成，请稍候再试';
+        ui.note.className = 'sync-note bad';
+        ui.btn.disabled = false;
+        ui.btn.textContent = SYNC_DEFAULT;
+      } else {
+        ui.note.textContent = '校时请求失败（HTTP ' + res.status + '）';
+        ui.note.className = 'sync-note bad';
+        ui.btn.disabled = false;
+        ui.btn.textContent = SYNC_DEFAULT;
+      }
+    } catch (err) {
+      ui.note.textContent = '无法连接上位机，校时未发送';
+      ui.note.className = 'sync-note bad';
+      ui.btn.disabled = false;
+      ui.btn.textContent = SYNC_DEFAULT;
+    }
+
+    poll();
+  });
+
+  /* ---------------- 尺寸变化重绘 ---------------- */
+  var resizeRaf = 0;
+  function scheduleRedraw() {
+    if (resizeRaf) return;
+    resizeRaf = window.requestAnimationFrame(function () {
+      resizeRaf = 0;
+      if (model.data) drawTrend(model.data.history || []);
+    });
+  }
+  window.addEventListener('resize', scheduleRedraw);
+  window.addEventListener('orientationchange', scheduleRedraw);
+  if (window.ResizeObserver) {
+    new window.ResizeObserver(scheduleRedraw).observe(ui.trend.parentElement);
+  }
+
+  /* 页面加载立即拉一次，然后每秒一次 */
+  loop();
+})();
+</script>
+</body>
+</html>
